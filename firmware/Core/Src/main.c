@@ -82,6 +82,9 @@ static const float fir_coeffs[FIR_TAPS] = {
     0.0009780203f, 0.0007428840f, 0.0003799092f, 0.0000000000f,
     -0.0003128284f, -0.0005084831f, -0.0005661679f
 };
+
+static int16_t fir_coeffs_Q15[FIR_TAPS] = {0};
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -129,6 +132,13 @@ void MPU_Config(void)
 
     /* Enable the MPU */
     HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
+}
+
+
+void coeff_init() {
+	for (int i = 0; i < FIR_TAPS; i++) {
+		fir_coeffs_Q15[i] = (int16_t)(fir_coeffs[i] * 32768);
+	}
 }
 /* USER CODE END 0 */
 
@@ -194,6 +204,8 @@ int main(void)
     {
     }
 
+    coeff_init();
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -208,7 +220,7 @@ int main(void)
             adc_read_index = (adc_read_index + 1) % ADC_BUFFER_LEN;
 
             // ------- FIR Filtering -------
-            float acc = 0.0f;
+            int64_t acc = 0;
             for (int k = 0; k < FIR_TAPS; k++)
             {
                 // Most recent element (adc_read_index - 1) minus k (steps ago)
@@ -219,21 +231,21 @@ int main(void)
                     idx += ADC_BUFFER_LEN;
                 }
                 // Add to sum
-                acc = acc + fir_coeffs[k] * (float)adc_buffer[idx];
+                acc += (int32_t)fir_coeffs_Q15[k] * adc_buffer[idx];
             }
 
-            int32_t out_sample = (int32_t)lroundf(acc);
+            acc = (int16_t)(acc >> 15);
 
-            if (out_sample < 0)
+            if (acc < 0)
             {
-                out_sample = 0;
+                acc = 0;
             }
-            if (out_sample > 4095)
+            if (acc > 4095)
             {
-                out_sample = 4095;
+                acc = 4095;
             }
 
-            HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_2, DAC_ALIGN_12B_R, out_sample);
+            HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_2, DAC_ALIGN_12B_R, acc);
             uint32_t cycles = DWT->CYCCNT - start;
             float us = (float)cycles / (SystemCoreClock / 1e6f);
         }
