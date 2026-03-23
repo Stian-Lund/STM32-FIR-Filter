@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <math.h>
+#include "FIR_Filter.h"
 
 /* USER CODE END Includes */
 
@@ -32,9 +33,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define FIR_TAPS 257
-#define FIR_HALF (FIR_TAPS / 2)
-#define ADC_BUFFER_LEN 512
+#define ADC_BUFFER_LEN 256
+#define NUM_SECTIONS_200 10
+#define NUM_SECTIONS_300 10
+#define MOVING_AVERAGE_WINDOW 50
 
 /* USER CODE END PD */
 
@@ -47,83 +49,48 @@
 
 ADC_HandleTypeDef hadc1;
 
-DAC_HandleTypeDef hdac1;
-
 TIM_HandleTypeDef htim1;
 
 /* USER CODE BEGIN PV */
+
+// Normalized SOS rows. (Divided by a0 (1.0))
+static Biquad iir_sections_200hz[NUM_SECTIONS_200] = {
+    {.b0 = 1.000000000e+00f, .b1 = 1.817731492e-01f, .b2 = 1.000000000e+00f, .a1 = -5.114043343e-01f, .a2 = 9.408385549e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -3.462790719e-01f, .b2 = 9.999998682e-01f, .a1 = -5.123913489e-01f, .a2 = 9.011118933e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -4.457791474e-01f, .b2 = 1.000003443e+00f, .a1 = -5.167981094e-01f, .a2 = 9.662364643e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -4.822161577e-01f, .b2 = 9.999861164e-01f, .a1 = -5.227347197e-01f, .a2 = 9.903131589e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -4.958229855e-01f, .b2 = 1.000010863e+00f, .a1 = -5.452396904e-01f, .a2 = 8.653547086e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -7.376838212e-01f, .b2 = 9.999893756e-01f, .a1 = -6.087075632e-01f, .a2 = 8.667012447e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -7.501514053e-01f, .b2 = 1.000013543e+00f, .a1 = -6.612844109e-01f, .a2 = 9.019090418e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -7.830050353e-01f, .b2 = 9.999966664e-01f, .a1 = -6.896887807e-01f, .a2 = 9.388571096e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -8.688956143e-01f, .b2 = 1.000000125e+00f, .a1 = -7.017921012e-01f, .a2 = 9.715836091e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -1.247849351e+00f, .b2 = 1.000000000e+00f, .a1 = -7.052291750e-01f, .a2 = 9.898940205e-01f, .s1 = 0.0f, .s2 = 0.0f},
+};
+
+static Biquad iir_sections_300hz[NUM_SECTIONS_300] = {
+    {.b0 = 1.000000000e+00f, .b1 = 1.247849351e+00f, .b2 = 1.000000000e+00f, .a1 = 7.062009887e-01f, .a2 = 9.905708369e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 8.688956415e-01f, .b2 = 1.000000132e+00f, .a1 = 7.005342754e-01f, .a2 = 9.690399731e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 7.830040742e-01f, .b2 = 9.999968179e-01f, .a1 = 6.880611965e-01f, .a2 = 9.401949416e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 7.501556228e-01f, .b2 = 1.000012371e+00f, .a1 = 6.625073327e-01f, .a2 = 9.032267995e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 7.376804247e-01f, .b2 = 9.999904644e-01f, .a1 = 6.094699842e-01f, .a2 = 8.669010667e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 4.958275787e-01f, .b2 = 1.000006169e+00f, .a1 = 5.459001025e-01f, .a2 = 8.654056807e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 4.822102464e-01f, .b2 = 9.999923752e-01f, .a1 = 5.233932795e-01f, .a2 = 9.902019659e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 4.457806362e-01f, .b2 = 1.000001720e+00f, .a1 = 5.159371137e-01f, .a2 = 9.680353106e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = 3.462790142e-01f, .b2 = 9.999999517e-01f, .a1 = 5.132989453e-01f, .a2 = 9.005511461e-01f, .s1 = 0.0f, .s2 = 0.0f},
+    {.b0 = 1.000000000e+00f, .b1 = -1.817731491e-01f, .b2 = 1.000000000e+00f, .a1 = 5.099670152e-01f, .a2 = 9.386202115e-01f, .s1 = 0.0f, .s2 = 0.0f},
+};
+
+static const float iir_200_gain = 8.476931710e-04f;
+static const float iir_300_gain = 8.476931710e-04f;
+
 volatile uint16_t adc_buffer[ADC_BUFFER_LEN] = {0};
 volatile uint16_t adc_write_index = 0;
 volatile uint16_t adc_read_index = 0;
 volatile uint16_t adc_buffer_overruns = 0;
 
-// FIR-Filter, Type: Low-pass; Order: 90; Sampling rate: 48kHz; Cutoff: 1750Hz
-static const float fir_coeffs[FIR_TAPS] = {
-    -0.0001721742f, -0.0001464998f, -0.0001129831f, -0.0000728287f,
-    -0.0000275286f, 0.0000211558f, 0.0000712209f, 0.0001204600f,
-    0.0001665190f, 0.0002069698f, 0.0002394030f, 0.0002615385f,
-    0.0002713507f, 0.0002672041f, 0.0002479904f, 0.0002132589f,
-    0.0001633298f, 0.0000993788f, 0.0000234835f, -0.0000613794f,
-    -0.0001513916f, -0.0002420114f, -0.0003281521f, -0.0004044177f,
-    -0.0004653873f, -0.0005059361f, -0.0005215765f, -0.0005087996f,
-    -0.0004653940f, -0.0003907208f, -0.0002859201f, -0.0001540300f,
-    0.0000000000f, 0.0001694115f, 0.0003458622f, 0.0005197709f,
-    0.0006807716f, 0.0008182604f, 0.0009220088f, 0.0009828109f,
-    0.0009931290f, 0.0009476963f, 0.0008440364f, 0.0006828608f,
-    0.0004683085f, 0.0002080011f, -0.0000871058f, -0.0004030837f,
-    -0.0007235987f, -0.0010306693f, -0.0013055831f, -0.0015299314f,
-    -0.0016867078f, -0.0017614116f, -0.0017430900f, -0.0016252541f,
-    -0.0014066038f, -0.0010915067f, -0.0006901826f, -0.0002185639f,
-    0.0003021859f, 0.0008464898f, 0.0013854890f, 0.0018884453f,
-    0.0023243516f, 0.0026636737f, 0.0028801314f, 0.0029524214f,
-    0.0028657784f, 0.0026132763f, 0.0021967777f, 0.0016274545f,
-    0.0009258230f, 0.0001212577f, -0.0007490216f, -0.0016414680f,
-    -0.0025081803f, -0.0032992489f, -0.0039653714f, -0.0044606103f,
-    -0.0047451511f, -0.0047879109f, -0.0045688461f, -0.0040808150f,
-    -0.0033308676f, -0.0023408580f, -0.0011473031f, 0.0001995501f,
-    0.0016374492f, 0.0030946110f, 0.0044928615f, 0.0057513209f,
-    0.0067904739f, 0.0075364417f, 0.0079252492f, 0.0079068726f,
-    0.0074488506f, 0.0065392566f, 0.0051888477f, 0.0034322427f,
-    0.0013280174f, -0.0010423413f, -0.0035766319f, -0.0061552373f,
-    -0.0086454231f, -0.0109064802f, -0.0127955100f, -0.0141736121f,
-    -0.0149122068f, -0.0148992075f, -0.0140447575f, -0.0122862547f,
-    -0.0095924116f, -0.0059661370f, -0.0014460721f, 0.0038933294f,
-    0.0099432239f, 0.0165632821f, 0.0235859868f, 0.0308221736f,
-    0.0380676005f, 0.0451102887f, 0.0517383324f, 0.0577478536f,
-    0.0629507674f, 0.0671820250f, 0.0703060242f, 0.0722219103f,
-    0.0728675363f, 0.0722219103f, 0.0703060242f, 0.0671820250f,
-    0.0629507674f, 0.0577478536f, 0.0517383324f, 0.0451102887f,
-    0.0380676005f, 0.0308221736f, 0.0235859868f, 0.0165632821f,
-    0.0099432239f, 0.0038933294f, -0.0014460721f, -0.0059661370f,
-    -0.0095924116f, -0.0122862547f, -0.0140447575f, -0.0148992075f,
-    -0.0149122068f, -0.0141736121f, -0.0127955100f, -0.0109064802f,
-    -0.0086454231f, -0.0061552373f, -0.0035766319f, -0.0010423413f,
-    0.0013280174f, 0.0034322427f, 0.0051888477f, 0.0065392566f,
-    0.0074488506f, 0.0079068726f, 0.0079252492f, 0.0075364417f,
-    0.0067904739f, 0.0057513209f, 0.0044928615f, 0.0030946110f,
-    0.0016374492f, 0.0001995501f, -0.0011473031f, -0.0023408580f,
-    -0.0033308676f, -0.0040808150f, -0.0045688461f, -0.0047879109f,
-    -0.0047451511f, -0.0044606103f, -0.0039653714f, -0.0032992489f,
-    -0.0025081803f, -0.0016414680f, -0.0007490216f, 0.0001212577f,
-    0.0009258230f, 0.0016274545f, 0.0021967777f, 0.0026132763f,
-    0.0028657784f, 0.0029524214f, 0.0028801314f, 0.0026636737f,
-    0.0023243516f, 0.0018884453f, 0.0013854890f, 0.0008464898f,
-    0.0003021859f, -0.0002185639f, -0.0006901826f, -0.0010915067f,
-    -0.0014066038f, -0.0016252541f, -0.0017430900f, -0.0017614116f,
-    -0.0016867078f, -0.0015299314f, -0.0013055831f, -0.0010306693f,
-    -0.0007235987f, -0.0004030837f, -0.0000871058f, 0.0002080011f,
-    0.0004683085f, 0.0006828608f, 0.0008440364f, 0.0009476963f,
-    0.0009931290f, 0.0009828109f, 0.0009220088f, 0.0008182604f,
-    0.0006807716f, 0.0005197709f, 0.0003458622f, 0.0001694115f,
-    0.0000000000f, -0.0001540300f, -0.0002859201f, -0.0003907208f,
-    -0.0004653940f, -0.0005087996f, -0.0005215765f, -0.0005059361f,
-    -0.0004653873f, -0.0004044177f, -0.0003281521f, -0.0002420114f,
-    -0.0001513916f, -0.0000613794f, 0.0000234835f, 0.0000993788f,
-    0.0001633298f, 0.0002132589f, 0.0002479904f, 0.0002672041f,
-    0.0002713507f, 0.0002615385f, 0.0002394030f, 0.0002069698f,
-    0.0001665190f, 0.0001204600f, 0.0000712209f, 0.0000211558f,
-    -0.0000275286f, -0.0000728287f, -0.0001129831f, -0.0001464998f,
-    -0.0001721742f};
+static uint8_t gpio_state = 0; // 0 = RESET, 1 = SET
+static float d_acc = 0.0f;
+static uint16_t d_count = 0;
 
 /* USER CODE END PV */
 
@@ -133,13 +100,13 @@ static void MX_GPIO_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_ICACHE_Init(void);
 static void MX_TIM1_Init(void);
-static void MX_DAC1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
 /**
  * @brief  Configure the MPU attributes.
  * @note   The Base Address is RO area
@@ -221,11 +188,6 @@ int main(void)
 
     /* USER CODE BEGIN SysInit */
 
-    // FOR TIMING AND DEBUG!
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-
     /* USER CODE END SysInit */
 
     /* Initialize all configured peripherals */
@@ -233,7 +195,6 @@ int main(void)
     MX_ADC1_Init();
     MX_ICACHE_Init();
     MX_TIM1_Init();
-    MX_DAC1_Init();
     /* USER CODE BEGIN 2 */
     // Calibrate ADC (use correct HAL signature: hadc, SingleDiff)
     if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED) != HAL_OK)
@@ -253,10 +214,8 @@ int main(void)
         Error_Handler();
     }
 
-    // Start DAC
-    if (HAL_DAC_Start(&hdac1, DAC_CHANNEL_2) != HAL_OK)
-    {
-    }
+    biquad_cascade_reset(iir_sections_200hz, NUM_SECTIONS_200);
+    biquad_cascade_reset(iir_sections_300hz, NUM_SECTIONS_300);
 
     /* USER CODE END 2 */
 
@@ -267,48 +226,49 @@ int main(void)
         // While not caught up with ADC_WRITE_INDEX
         while (adc_read_index != adc_write_index)
         {
-            volatile uint32_t start = DWT->CYCCNT;
-
             // Increment read index
             adc_read_index = (adc_read_index + 1) % ADC_BUFFER_LEN;
             int newest = (int)adc_read_index - 1;
 
-            // ------- FIR Filtering -------
-            float acc = 0.0f;
+            float x = (float)ring_buff_at(adc_buffer, newest);
 
-            // // Normal FIR-Filtering
-            // for (int k = 0; k < FIR_TAPS; k++)
-            // {
-            //     const int idx = newest - k;
-            //     acc += fir_coeffs[k] * (float)ring_buff_at(adc_buffer, idx);
-            // }
+            // Filter H1 og H2
+            float y200 = biquad_cascade_process(iir_sections_200hz, NUM_SECTIONS_200, x, iir_200_gain);
+            float y300 = biquad_cascade_process(iir_sections_300hz, NUM_SECTIONS_300, x, iir_300_gain);
 
-            // Optimized using symetry
-            for (int k = 0; k < FIR_HALF; k++)
+            float ay200 = fabsf(y200);
+            float ay300 = fabsf(y300);
+
+            float d = ay300 - ay200;
+
+            // Midlingsfilter + digital output
+            d_acc += d;
+            d_count++;
+
+            if (d_count >= MOVING_AVERAGE_WINDOW)
             {
-                // Most recent element (adc_read_index - 1) minus k (steps ago)
-                const int idx0 = newest - k;
-                const int idx1 = newest - (FIR_TAPS - 1 - k);
+                float d_avg = d_acc / (float)MOVING_AVERAGE_WINDOW;
 
-                // Get samples
-                const uint16_t x0 = ring_buff_at(adc_buffer, idx0);
-                const uint16_t x1 = ring_buff_at(adc_buffer, idx1);
+                if (d_avg > 0.0f)
+                {
+                    if (!gpio_state)
+                    {
+                        gpio_state = 1;
+                        HAL_GPIO_WritePin(Digital_out_GPIO_Port, Digital_out_Pin, GPIO_PIN_SET);
+                    }
+                }
+                else
+                {
+                    if (gpio_state)
+                    {
+                        gpio_state = 0;
+                        HAL_GPIO_WritePin(Digital_out_GPIO_Port, Digital_out_Pin, GPIO_PIN_RESET);
+                    }
+                }
 
-                // Add to sum
-                acc += fir_coeffs[k] * ((float)x0 + (float)x1);
+                d_acc = 0.0f;
+                d_count = 0;
             }
-
-            // Add center tap
-            acc += fir_coeffs[FIR_HALF] * (float)ring_buff_at(adc_buffer, newest - FIR_HALF);
-
-            const int32_t out_sample = (int32_t)lroundf(acc);
-            const uint16_t dac = clamp_u12(out_sample);
-
-            HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_2, DAC_ALIGN_12B_R, dac);
-
-            // DEBUG/TIME MEASUREMENT
-            volatile uint32_t cycles = DWT->CYCCNT - start;
-            volatile float us = (float)cycles / (SystemCoreClock / 1e6f);
         }
         /* USER CODE END WHILE */
 
@@ -337,8 +297,7 @@ void SystemClock_Config(void)
     /** Initializes the RCC Oscillators according to the specified parameters
      * in the RCC_OscInitTypeDef structure.
      */
-    RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI | RCC_OSCILLATORTYPE_CSI;
-    RCC_OscInitStruct.LSIState = RCC_LSI_ON;
+    RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_CSI;
     RCC_OscInitStruct.CSIState = RCC_CSI_ON;
     RCC_OscInitStruct.CSICalibrationValue = RCC_CSICALIBRATION_DEFAULT;
     RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
@@ -434,51 +393,6 @@ static void MX_ADC1_Init(void)
 }
 
 /**
- * @brief DAC1 Initialization Function
- * @param None
- * @retval None
- */
-static void MX_DAC1_Init(void)
-{
-
-    /* USER CODE BEGIN DAC1_Init 0 */
-
-    /* USER CODE END DAC1_Init 0 */
-
-    DAC_ChannelConfTypeDef sConfig = {0};
-
-    /* USER CODE BEGIN DAC1_Init 1 */
-
-    /* USER CODE END DAC1_Init 1 */
-
-    /** DAC Initialization
-     */
-    hdac1.Instance = DAC1;
-    if (HAL_DAC_Init(&hdac1) != HAL_OK)
-    {
-        Error_Handler();
-    }
-
-    /** DAC channel OUT2 config
-     */
-    sConfig.DAC_HighFrequency = DAC_HIGH_FREQUENCY_INTERFACE_MODE_ABOVE_160MHZ;
-    sConfig.DAC_DMADoubleDataMode = DISABLE;
-    sConfig.DAC_SignedFormat = DISABLE;
-    sConfig.DAC_SampleAndHold = DAC_SAMPLEANDHOLD_DISABLE;
-    sConfig.DAC_Trigger = DAC_TRIGGER_NONE;
-    sConfig.DAC_OutputBuffer = DAC_OUTPUTBUFFER_ENABLE;
-    sConfig.DAC_ConnectOnChipPeripheral = DAC_CHIPCONNECT_EXTERNAL;
-    sConfig.DAC_UserTrimming = DAC_TRIMMING_FACTORY;
-    if (HAL_DAC_ConfigChannel(&hdac1, &sConfig, DAC_CHANNEL_2) != HAL_OK)
-    {
-        Error_Handler();
-    }
-    /* USER CODE BEGIN DAC1_Init 2 */
-
-    /* USER CODE END DAC1_Init 2 */
-}
-
-/**
  * @brief ICACHE Initialization Function
  * @param None
  * @retval None
@@ -526,9 +440,9 @@ static void MX_TIM1_Init(void)
 
     /* USER CODE END TIM1_Init 1 */
     htim1.Instance = TIM1;
-    htim1.Init.Prescaler = 0;
+    htim1.Init.Prescaler = 100;
     htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim1.Init.Period = 5208;
+    htim1.Init.Period = 2500;
     htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim1.Init.RepetitionCounter = 0;
     htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -601,11 +515,21 @@ static void MX_GPIO_Init(void)
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
+    /*Configure GPIO pin Output Level */
+    HAL_GPIO_WritePin(Digital_out_GPIO_Port, Digital_out_Pin, GPIO_PIN_RESET);
+
     /*Configure GPIO pin : B1_BLUE_USER_BUTTON_Pin */
     GPIO_InitStruct.Pin = B1_BLUE_USER_BUTTON_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(B1_BLUE_USER_BUTTON_GPIO_Port, &GPIO_InitStruct);
+
+    /*Configure GPIO pin : Digital_out_Pin */
+    GPIO_InitStruct.Pin = Digital_out_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    HAL_GPIO_Init(Digital_out_GPIO_Port, &GPIO_InitStruct);
 
     /* USER CODE BEGIN MX_GPIO_Init_2 */
 

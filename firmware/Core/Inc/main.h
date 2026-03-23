@@ -61,6 +61,8 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define B1_BLUE_USER_BUTTON_Pin GPIO_PIN_13
 #define B1_BLUE_USER_BUTTON_GPIO_Port GPIOC
+#define Digital_out_Pin GPIO_PIN_5
+#define Digital_out_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 
